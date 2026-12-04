@@ -50,6 +50,7 @@ export async function handle(request, env) {
   };
 }
 ```
+- `body` is `{ tag: "text", val: string }` for text or `{ tag: "bytes", val: Uint8Array }` for binary data.
 - Use `request.path` (percent-encoded), not a URL. `query` is the raw string without `?`, or null.
 - Header values are `Uint8Array`, not strings. Headers are a list of `{name, value}`, not pairs.
 - No imports, no network, no filesystem, no timers. Module state is volatile.
@@ -59,12 +60,12 @@ export async function handle(request, env) {
 ## Storage: env.kv
 - `await env.kv.get(key)`, `put(key, jsonValue)`, `delete(key)`, `list({prefix, limit, cursor})`.
 - Per-app, persists across replace and rollback. Deleting the app purges it. Free apps keep storage 7 days after expiry, and a redeploy in that window restores it.
-- Values must be JSON. Limits (key size, value size, quota, 50 calls per request, per-second rate limit) are in the contract. Storage errors are catchable `StorageError`s.
+- Values must be JSON. Storage limits are defined by `get_handler_contract`. Storage errors are catchable `StorageError`s.
 - Verification runs against a scratch store, never real data, so a case cannot rely on previously stored data. Make the first request in a case set up what it needs.
 - Reads and writes are not transactional across requests. Do not assume atomic read-modify-write.
 
 ## Secrets: env.secrets
-- `await env.secrets.get("NAME")` returns a string or `null`. Names match `^[A-Z][A-Z0-9_]{0,63}$`.
+- `await env.secrets.get("NAME")` returns a string or `null`. Names use uppercase letters, digits and underscores, and start with a letter; consult `get_handler_contract` for constraints.
 - **Never ask the user to paste a secret into chat, the SPEC or the handler.** Tell them to add secret `NAME` in the nosrc.io dashboard (App secrets panel on the app page). You can check which names exist with `list_secrets` (names only, never values).
 - During verification every valid name returns the fixed text `nosrc-verification-secret`. Do not assert on a real value in a case.
 - Never return a secret in a response. Exact copies in the status, headers or body make the service return HTTP 500 with `x-nosrc-error: secret-leak`. This scan is best-effort and does not catch encoded or transformed values, so do not rely on it. Use the secret only to call out or to compute a result.
@@ -75,6 +76,7 @@ export async function handle(request, env) {
 - Free: apps expire about 24 hours after the latest successful deploy. The URL is generated, so omit `name` for new apps.
 - Starter and Pro do not expire and may pass `name` for a custom slug.
 - Free workspaces also have smaller app, storage and secret counts. Read the contract for the numbers.
+- Check https://nosrc.io/#pricing for current plans and availability.
 
 ## Common mistakes
 - Using `request.url` or `new URL(request.url)` (use `request.path`).
