@@ -60,7 +60,7 @@ export async function handle(request, env) {
 ## Storage: env.kv
 - `await env.kv.get(key)`, `put(key, jsonValue)`, `delete(key)`, `list({prefix, limit, cursor})`.
 - Per-app, persists across replace and rollback. Deleting the app purges it. Free apps keep storage 7 days after expiry, and a redeploy in that window restores it.
-- Storage limits are defined by `get_handler_contract`. Storage errors are catchable `StorageError`s.
+- Values must be JSON. Storage limits are defined by `get_handler_contract`. Storage errors are catchable `StorageError`s.
 - Verification runs against a scratch store, never real data, so a case cannot rely on previously stored data. Make the first request in a case set up what it needs.
 - Reads and writes are not transactional across requests. Do not assume atomic read-modify-write.
 
