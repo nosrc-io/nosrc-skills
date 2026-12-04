@@ -73,7 +73,7 @@ export async function handle(request, env) {
 
 ## Plans and lifetime
 - Free: apps expire about 24 hours after the latest successful deploy. The URL is generated, so omit `name` for new apps.
-- Starter and Pro do not expire and may pass `name` for a custom slug. Paid plans may not be purchasable yet, so check the product site.
+- Starter and Pro do not expire and may pass `name` for a custom slug.
 - Free workspaces also have smaller app, storage and secret counts. Read the contract for the numbers.
 
 ## Common mistakes
