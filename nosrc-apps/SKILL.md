@@ -1,6 +1,6 @@
 ---
 name: nosrc-apps
-description: Build, verify and deploy small HTTPS endpoints on nosrc.io through its MCP tools (SPEC.md plus handler.js, with hosted key-value storage and per-app secrets). Use when asked to create, update, roll back or debug a nosrc app.
+description: Build, deploy and debug nosrc.io HTTPS apps via MCP (SPEC + handler.js, storage, secrets, allowlisted outbound fetch). Use when asked to create, update, roll back or debug a nosrc app.
 ---
 
 # nosrc.io apps
@@ -13,10 +13,16 @@ Limits and the handler ABI change over time. Before writing code, call `get_hand
 ## Workflow
 1. Write the SPEC. Check it with `validate_spec`.
 2. Call `get_handler_contract` and write `handler_js` against it.
-3. `deploy_app` with `spec` and `handler_js`. Read the failure list if it is refused. It says which case failed.
-4. To update a live app, call `get_app` for its current `version`, then `deploy_app` with `replace_version` (and `name` for the slug). The old version stays live unless the new one passes.
-5. `rollback_app` returns to an earlier retained version. Storage and secrets are kept.
-6. `delete_app` takes the app offline and purges its storage and secrets. Ask the user before deleting.
+3. If the task needs an external API:
+   - Existing app: call `list_egress_hosts` for its slug first and compare with the hosts the handler needs.
+   - New app: deploy it first. Verification needs no allowlist and no real secret, because `fetch` returns a synthetic response and `env.secrets.get` returns a fixed value.
+   - After the app exists, tell the user for each missing host: `Please allow <host> in the dashboard.` (owner or admin, **Outbound access** panel; agents cannot add hosts), and ask them to add any API key as an app secret in the dashboard. Never ask for the key in chat, the SPEC or the handler.
+   - Write the handler so a refused fetch or a missing secret returns a clear non-secret error instead of crashing. Then test the real call after the user confirms the host and secret are set.
+   - Never assume outbound access works.
+4. `deploy_app` with `spec` and `handler_js`. Read the failure list if it is refused. It says which case failed.
+5. To update a live app, call `get_app` for its current `version`, then `deploy_app` with `replace_version` (and `name` for the slug). The old version stays live unless the new one passes.
+6. `rollback_app` returns to an earlier retained version. Storage and secrets are kept.
+7. `delete_app` takes the app offline and purges its storage and secrets. Ask the user before deleting.
 
 ## SPEC format
 ```
@@ -53,9 +59,21 @@ export async function handle(request, env) {
 - `body` is `{ tag: "text", val: string }` for text or `{ tag: "bytes", val: Uint8Array }` for binary data.
 - Use `request.path` (percent-encoded), not a URL. `query` is the raw string without `?`, or null.
 - Header values are `Uint8Array`, not strings. Headers are a list of `{name, value}`, not pairs.
-- No imports, no network, no filesystem, no timers. Module state is volatile.
+- No imports, no raw sockets; outbound HTTP only through `fetch` and the owner's allowlist. No filesystem or timers. Module state is volatile.
 - Handle unknown paths and malformed input without throwing. The service sends malformed-input probes during verification.
 - Hosted handlers can use `TextEncoder`, `TextDecoder`, `crypto.subtle` and `encodeURIComponent`.
+
+## Egress (outbound requests)
+- Hosted loader handlers use the standard `fetch(url, init)`. There is no `env` API for outbound requests; fetch is routed through nosrc's controlled gateway.
+- Only the workspace owner or an admin can allow hosts in the dashboard's **Outbound access** panel on the app page. Agents can read the allowlist with `list_egress_hosts` (hostnames only); they cannot add or remove hosts. If a host is missing, tell the user exactly: `Please allow <host> in the dashboard.`
+- Egress is available on Starter and Pro only. On Free, fetch returns HTTP 403 with `x-nosrc-error: egress-not-available`.
+- Allowlist entries are exact hostnames; wildcards are not supported. Requests must use HTTPS on port 443. IP addresses, single-label/local names, nosrc-owned hostnames and other reserved hostnames are refused.
+- Redirects are not followed. A 3xx response is returned to the handler; if the handler makes another fetch to the redirect target, that hostname is checked against the allowlist again.
+- Refusals are normal fetch responses, not exceptions. Always inspect `response.status` and `response.headers.get("x-nosrc-error")`. The error header values are `egress-not-available`, `egress-host-not-allowed`, `egress-limit`, `egress-response-too-large`, `egress-blocked-address` and `egress-unavailable`. Return a clear, non-secret error to the caller and declare the relevant response status in the SPEC.
+- Verification makes no network requests. Every fetch returns status 200, header `x-nosrc-verification: egress` and body `nosrc-verification-egress`. Do not assert on real remote content in verification. The handler must tolerate this synthetic plain-text body; for example, do not require the response to contain valid JSON. Test real remote calls after deployment.
+- Limits apply to outbound calls per handler request, request and response body sizes, request time, per-app rates and workspace daily totals. Read `get_handler_contract` for the current numbers. Plan for refusals, failures and slow responses.
+- Do not send a secret to an external host unless that is the intended operation. Egress plus secrets lets the handler send secret values out; include only the credentials and data the remote API actually needs.
+- Standalone exports have no nosrc egress gateway. Their `fetch` is unrestricted by nosrc; the hosted allowlist, plan gate and egress limits do not apply.
 
 ## Storage: env.kv
 - `await env.kv.get(key)`, `put(key, jsonValue)`, `delete(key)`, `list({prefix, limit, cursor})`.
@@ -85,7 +103,11 @@ export async function handle(request, env) {
 - Declaring a case status that the endpoint does not list.
 - Echoing a secret in a response, even while debugging.
 - Putting secrets in the SPEC or code.
+- Fetching a host the user has not allowed.
+- Asserting real remote content in a verification case.
+- Assuming redirects are followed.
+- Ignoring the status of a refused fetch.
 - Forgetting `replace_version` when updating, which creates a new app instead.
 
 ## Exports
-`export_app` produces a standalone project that runs on workerd. There, `env.kv` is in-memory (lost on restart) and `env.secrets.get(name)` reads an optional text binding named `SECRET_<name>`, otherwise `null`.
+`export_app` produces a standalone project that runs on workerd. There, `env.kv` is in-memory (lost on restart), `env.secrets.get(name)` reads an optional text binding named `SECRET_<name>`, otherwise `null`, and `fetch` is unrestricted by nosrc because standalone exports have no egress gateway.
