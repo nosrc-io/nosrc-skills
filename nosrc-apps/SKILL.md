@@ -1,6 +1,6 @@
 ---
 name: nosrc-apps
-description: Build, verify and manage nosrc.io HTTPS apps via MCP, including hosted storage, secrets and allowlisted outbound HTTP.
+description: Build, deploy and debug nosrc.io HTTPS apps via MCP (SPEC + handler.js, storage, secrets, allowlisted outbound fetch). Use when asked to create, update, roll back or debug a nosrc app.
 ---
 
 # nosrc.io apps
@@ -13,11 +13,11 @@ Limits and the handler ABI change over time. Before writing code, call `get_hand
 ## Workflow
 1. Write the SPEC. Check it with `validate_spec`.
 2. Call `get_handler_contract` and write `handler_js` against it.
-3. If the task needs an external API, prepare egress before deploying the handler that uses it:
-   - Call `list_egress_hosts` for the target app first and compare the returned hostnames with the hosts the handler needs.
-   - For each missing host, tell the user exactly: `Please allow <host> in the dashboard.` Only the workspace owner or admin can add hosts in the app's **Outbound access** panel; agents can list hostnames but cannot add them.
-   - Ask the user to add any required API key as an app secret in the dashboard before deploying the handler that uses it. Never ask them to paste the key into chat, the SPEC or the handler.
-   - A new app has no app page or allowlist until it exists; configure its hosts and secrets before deploying the handler that depends on them.
+3. If the task needs an external API:
+   - Existing app: call `list_egress_hosts` for its slug first and compare with the hosts the handler needs.
+   - New app: deploy it first. Verification needs no allowlist and no real secret, because `fetch` returns a synthetic response and `env.secrets.get` returns a fixed value.
+   - After the app exists, tell the user for each missing host: `Please allow <host> in the dashboard.` (owner or admin, **Outbound access** panel; agents cannot add hosts), and ask them to add any API key as an app secret in the dashboard. Never ask for the key in chat, the SPEC or the handler.
+   - Write the handler so a refused fetch or a missing secret returns a clear non-secret error instead of crashing. Then test the real call after the user confirms the host and secret are set.
    - Never assume outbound access works.
 4. `deploy_app` with `spec` and `handler_js`. Read the failure list if it is refused. It says which case failed.
 5. To update a live app, call `get_app` for its current `version`, then `deploy_app` with `replace_version` (and `name` for the slug). The old version stays live unless the new one passes.
