@@ -13,7 +13,12 @@ Limits and the handler ABI change over time. Before writing code, call `get_hand
 ## Workflow
 1. Write the SPEC. Check it with `validate_spec`.
 2. Call `get_handler_contract` and write `handler_js` against it.
-3. If the task needs an external API, call `list_egress_hosts` for the target app first. Compare the returned hostnames with the hosts the handler needs. For each missing host, tell the user exactly: `Please allow <host> in the dashboard.` Only the workspace owner or admin can add hosts in the app's Outbound access panel; agents can list hostnames but cannot add them. Ask the user to add any required API key as an app secret in the dashboard before deploying the handler that uses it. Never ask them to paste the key into chat, the SPEC or the handler. A new app has no app page or allowlist until it exists; configure its hosts and secrets before deploying the handler that depends on them. Never assume outbound access works.
+3. If the task needs an external API, prepare egress before deploying the handler that uses it:
+   - Call `list_egress_hosts` for the target app first and compare the returned hostnames with the hosts the handler needs.
+   - For each missing host, tell the user exactly: `Please allow <host> in the dashboard.` Only the workspace owner or admin can add hosts in the app's **Outbound access** panel; agents can list hostnames but cannot add them.
+   - Ask the user to add any required API key as an app secret in the dashboard before deploying the handler that uses it. Never ask them to paste the key into chat, the SPEC or the handler.
+   - A new app has no app page or allowlist until it exists; configure its hosts and secrets before deploying the handler that depends on them.
+   - Never assume outbound access works.
 4. `deploy_app` with `spec` and `handler_js`. Read the failure list if it is refused. It says which case failed.
 5. To update a live app, call `get_app` for its current `version`, then `deploy_app` with `replace_version` (and `name` for the slug). The old version stays live unless the new one passes.
 6. `rollback_app` returns to an earlier retained version. Storage and secrets are kept.
