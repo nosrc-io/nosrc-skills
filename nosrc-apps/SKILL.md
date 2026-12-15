@@ -1,6 +1,6 @@
 ---
 name: nosrc-apps
-description: Build, deploy and debug nosrc.io HTTPS apps via MCP (SPEC + handler.js, storage, secrets, allowlisted outbound fetch). Use when asked to create, update, roll back or debug a nosrc app.
+description: Build, deploy and debug nosrc.io HTTPS apps via MCP (SPEC + handler.js, storage, secrets, allowlisted outbound fetch, custom domains). Use when asked to create, update, roll back or debug a nosrc app.
 ---
 
 # nosrc.io apps
@@ -15,7 +15,7 @@ Limits and the handler ABI change over time. Before writing code, call `get_hand
 2. Call `get_handler_contract` and write `handler_js` against it.
 3. If the task needs an external API:
    - Existing app: call `list_egress_hosts` for its slug first and compare with the hosts the handler needs.
-   - New app: deploy it first. Verification needs no allowlist and no real secret, because `fetch` returns a synthetic response and `env.secrets.get` returns a fixed value.
+   - New app: deploy it first. Verification needs no allowlist and no real secret, because `fetch` and `env.secrets.get` return synthetic or mocked values.
    - After the app exists, tell the user for each missing host: `Please allow <host> in the dashboard.` (owner or admin, **Outbound access** panel; agents cannot add hosts), and ask them to add any API key as an app secret in the dashboard. Never ask for the key in chat, the SPEC or the handler.
    - Write the handler so a refused fetch or a missing secret returns a clear non-secret error instead of crashing. Then test the real call after the user confirms the host and secret are set.
    - Never assume outbound access works.
@@ -42,7 +42,7 @@ Limits and the handler ABI change over time. Before writing code, call `get_hand
 - Endpoint bullets are `- Response <status>`. List every status the handler can return, including 500 or 404 if used.
 - Every endpoint needs at least one verification case, and every case must match exactly one endpoint. A case's status must be declared on that endpoint.
 - Route parameters are `:name` segments and match one non-empty segment. There is no catch-all.
-- Verification bullets: `Response <status>` (or `2xx`), `Request body:`, `Header: name=value` (request), `Response header: name=value`, `Body contains:` (response text), `JSONPath: $.a = "x"`. `Body:` means request input, not a response check.
+- Verification bullets: `Response <status>` (or `2xx`), `Request body:`, `Header: name=value` (request), `Response header: name=value`, `Body contains:` (response text), `JSONPath: $.a = "x"`, `Mock fetch: METHOD https://host/path -> STATUS [body]`, `Mock secret: NAME = fake-value`. `Body:` means request input, not a response check.
 - Verification proves only the cases you declare.
 
 ## Handler contract (summary, confirm with get_handler_contract)
@@ -70,25 +70,31 @@ export async function handle(request, env) {
 - Allowlist entries are exact hostnames; wildcards are not supported. Requests must use HTTPS on port 443. IP addresses, single-label/local names, nosrc-owned hostnames and other reserved hostnames are refused.
 - Redirects are not followed. A 3xx response is returned to the handler; if the handler makes another fetch to the redirect target, that hostname is checked against the allowlist again.
 - Refusals are normal fetch responses, not exceptions. Always inspect `response.status` and `response.headers.get("x-nosrc-error")`. The error header values are `egress-not-available`, `egress-host-not-allowed`, `egress-limit`, `egress-response-too-large`, `egress-blocked-address` and `egress-unavailable`. Return a clear, non-secret error to the caller and declare the relevant response status in the SPEC.
-- Verification makes no network requests. Every fetch returns status 200, header `x-nosrc-verification: egress` and body `nosrc-verification-egress`. Do not assert on real remote content in verification. The handler must tolerate this synthetic plain-text body; for example, do not require the response to contain valid JSON. Test real remote calls after deployment.
+- Verification makes no network requests. A `Mock fetch:` bullet sets the response for one exact method and URL. A fetch with no matching mock returns status 200, header `x-nosrc-verification: egress` and body `nosrc-verification-egress`. Do not assert on real remote content in verification. The handler must tolerate that synthetic plain-text body; for example, do not require the response to contain valid JSON. Test real remote calls after deployment.
 - Limits apply to outbound calls per handler request, request and response body sizes, request time, per-app rates and workspace daily totals. Read `get_handler_contract` for the current numbers. Plan for refusals, failures and slow responses.
 - Do not send a secret to an external host unless that is the intended operation. Egress plus secrets lets the handler send secret values out; include only the credentials and data the remote API actually needs.
 - Standalone exports have no nosrc egress gateway. Their `fetch` is unrestricted by nosrc; the hosted allowlist, plan gate and egress limits do not apply.
 
 ## Storage: env.kv
-- `await env.kv.get(key)`, `put(key, jsonValue)`, `delete(key)`, `list({prefix, limit, cursor})`.
+- `env.kv` methods (all async): `get`, `put`, `putIfAbsent`, `incr`, `delete`, `list`, `compareAndSwap`. Read `get_handler_contract` for signatures.
 - Per-app, persists across replace and rollback. Deleting the app purges it. Free apps keep storage 7 days after expiry, and a redeploy in that window restores it.
 - Values must be JSON. Storage limits are defined by `get_handler_contract`. Storage errors are catchable `StorageError`s.
 - Verification runs against a scratch store, never real data, so a case cannot rely on previously stored data. Make the first request in a case set up what it needs.
-- Reads and writes are not transactional across requests. Do not assume atomic read-modify-write.
+- For counters, locks and other atomic state use `incr`, `putIfAbsent` or `compareAndSwap`. Never do `get` then `put`.
 
 ## Secrets: env.secrets
 - `await env.secrets.get("NAME")` returns a string or `null`. Names use uppercase letters, digits and underscores, and start with a letter; consult `get_handler_contract` for constraints.
 - **Never ask the user to paste a secret into chat, the SPEC or the handler.** Tell them to add secret `NAME` in the nosrc.io dashboard (App secrets panel on the app page). You can check which names exist with `list_secrets` (names only, never values).
-- During verification every valid name returns the fixed text `nosrc-verification-secret`. Do not assert on a real value in a case.
+- During verification a name returns the case's `Mock secret:` value, or `nosrc-verification-secret` if there is none. The SPEC is stored with the app, so mock values must be fake.
 - Never return a secret in a response. Exact copies in the status, headers or body make the service return HTTP 500 with `x-nosrc-error: secret-leak`. This scan is best-effort and does not catch encoded or transformed values, so do not rely on it. Use the secret only to call out or to compute a result.
 - Missing secret: return a clear non-secret error (for example 503 with "secret NAME not configured") and declare that status in the SPEC.
 - Secrets stay on replace and rollback. They are purged on explicit deletion and 7 days after Free expiry.
+
+## Custom domains
+- Pro only, 5 per workspace, one hostname per app. Public subdomains such as `api.example.com` work; apex domains such as `example.com` are refused.
+- Agents can only read: `list_custom_domains` shows hostnames and state. Agents cannot add, verify or remove a domain.
+- To add one, tell the user: `Please add <hostname> under Custom domain on the app page in the dashboard.` The dashboard shows the TXT and CNAME records to create at their DNS provider.
+- A domain serves traffic only once its state is Active. Test the real URL before reporting it as working.
 
 ## Plans and lifetime
 - Free: apps expire about 24 hours after the latest successful deploy. The URL is generated, so omit `name` for new apps.
