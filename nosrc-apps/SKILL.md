@@ -66,18 +66,19 @@ export async function handle(request, env) {
 ## Egress (outbound requests)
 - Hosted loader handlers use the standard `fetch(url, init)`. There is no `env` API for outbound requests; fetch is routed through nosrc's controlled gateway.
 - Only the workspace owner or an admin can allow hosts in the dashboard's **Outbound access** panel on the app page. Agents can read the allowlist with `list_egress_hosts` (hostnames only); they cannot add or remove hosts. If a host is missing, tell the user exactly: `Please allow <host> in the dashboard.`
-- Egress is available on Starter and Pro only. On Free, fetch returns HTTP 403 with `x-nosrc-error: egress-not-available`.
+- Egress is available on paid plans (Starter, Pro and Team). On Free, fetch returns HTTP 403 with `x-nosrc-error: egress-not-available`.
 - Allowlist entries are exact hostnames; wildcards are not supported. Requests must use HTTPS on port 443. IP addresses, single-label/local names, nosrc-owned hostnames and other reserved hostnames are refused.
 - Redirects are not followed. A 3xx response is returned to the handler; if the handler makes another fetch to the redirect target, that hostname is checked against the allowlist again.
 - Refusals are normal fetch responses, not exceptions. Always inspect `response.status` and `response.headers.get("x-nosrc-error")`. The error header values are `egress-not-available`, `egress-host-not-allowed`, `egress-limit`, `egress-response-too-large`, `egress-blocked-address` and `egress-unavailable`. Return a clear, non-secret error to the caller and declare the relevant response status in the SPEC.
 - Verification makes no network requests. A `Mock fetch:` bullet sets the response for one exact method and URL. A fetch with no matching mock returns status 200, header `x-nosrc-verification: egress` and body `nosrc-verification-egress`. Do not assert on real remote content in verification. The handler must tolerate that synthetic plain-text body; for example, do not require the response to contain valid JSON. Test real remote calls after deployment.
-- Limits apply to outbound calls per handler request, request and response body sizes, request time, per-app rates and workspace daily totals. Read `get_handler_contract` for the current numbers. Plan for refusals, failures and slow responses.
+- Limits apply to outbound calls per handler request, request and response body sizes, request time, per-app rates and workspace daily totals. Read `get_handler_contract` for the current numbers. Storage-write and egress daily caps are enforced only when `STORAGE_WRITE_CAPS_ENABLED` is enabled; it is currently off. Plan for refusals, failures and slow responses.
 - Do not send a secret to an external host unless that is the intended operation. Egress plus secrets lets the handler send secret values out; include only the credentials and data the remote API actually needs.
 - Standalone exports have no nosrc egress gateway. Their `fetch` is unrestricted by nosrc; the hosted allowlist, plan gate and egress limits do not apply.
 
 ## Storage: env.kv
 - `env.kv` methods (all async): `get`, `put`, `putIfAbsent`, `incr`, `delete`, `list`, `compareAndSwap`. Read `get_handler_contract` for signatures.
 - Per-app, persists across replace and rollback. Deleting the app purges it. Free apps keep storage 7 days after expiry, and a redeploy in that window restores it.
+- Per-app limits are Free 16 MiB, Starter 64 MiB, Pro 128 MiB and Team 512 MiB; workspace pools are 16 MiB, 250 MiB, 500 MiB and 10 GiB respectively.
 - Values must be JSON. Storage limits are defined by `get_handler_contract`. Storage errors are catchable `StorageError`s.
 - Verification runs against a scratch store, never real data, so a case cannot rely on previously stored data. Make the first request in a case set up what it needs.
 - For counters, locks and other atomic state use `incr`, `putIfAbsent` or `compareAndSwap`. Never do `get` then `put`.
@@ -91,14 +92,18 @@ export async function handle(request, env) {
 - Secrets stay on replace and rollback. They are purged on explicit deletion and 7 days after Free expiry.
 
 ## Custom domains
-- Pro only, 5 per workspace, one hostname per app. Public subdomains such as `api.example.com` work; apex domains such as `example.com` are refused.
+- Paid plans only: Starter includes 1 custom domain, Pro includes 3, and Team includes 20 per workspace; Free includes none. One hostname per app. Public subdomains such as `api.example.com` work; apex domains such as `example.com` are refused.
 - Agents can only read: `list_custom_domains` shows hostnames and state. Agents cannot add, verify or remove a domain.
 - To add one, tell the user: `Please add <hostname> under Custom domain on the app page in the dashboard.` The dashboard shows the TXT and CNAME records to create at their DNS provider.
 - A domain serves traffic only once its state is Active. Test the real URL before reporting it as working.
 
 ## Plans and lifetime
 - Free: apps expire about 24 hours after the latest successful deploy. The URL is generated, so omit `name` for new apps.
-- Starter and Pro do not expire and may pass `name` for a custom slug.
+- Starter, Pro and Team do not expire and may pass `name` for a custom slug.
+- Per-app secret limits are Free 5, Starter 20, Pro 50 and Team 50.
+- Pricing and limits: Free is $0; Starter is $2/month ($20/year); Pro is $5/month ($50/year); Team is $20/month and Coming soon (not purchasable; no checkout or Stripe price). App slots are 1 / 3 / 10 / 50; test deploys/day are 5 / 15 / 30 / 80; test deploys/month are 15 / 60 / 150 / 300; app requests/day are 500 / 1,500 / 3,500 / 7,500.
+- Seats are 1 / 1 / 1 / up to 5 (Team roles coming soon). Workspace daily storage-write caps are 700 / 1,300 / 4,100 / 6,400 and egress caps are 0 / 1,000 / 3,500 / 4,500; both are enforced only when `STORAGE_WRITE_CAPS_ENABLED` is on, currently false.
+- Log retention is 1 / 3 / 7 / 30 days; log lines/day are 1,000 / 10,000 / 50,000 / 200,000; log lines/month are 15,000 / 150,000 / 750,000 / 2,000,000; shipping destinations are 0 / 1 / 2 / 4. Log capture/shipping flags are off, so keep describing these features as coming soon.
 - Free workspaces also have smaller app, storage and secret counts. Read the contract for the numbers.
 - Check https://nosrc.io/#pricing for current plans and availability.
 
